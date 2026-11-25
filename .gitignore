@@ -6,3 +6,4 @@ obj/
 *.log
 .codex-build/
 TestResults/
+MyShop.PL/ClientApp/node_modules/

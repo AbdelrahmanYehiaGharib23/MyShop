@@ -27,7 +27,7 @@ MyShop is an online store backed by an admin dashboard. The sections below descr
 
 ### Application layers
 
-- **MyShop.PL:** ASP.NET Core MVC web application, controllers, Razor views, view models, and static storefront/admin assets.
+- **MyShop.PL:** ASP.NET Core MVC web application, controllers, Razor views, view models, and static storefront/admin assets. React renders the customer product catalog; ASP.NET Core MVC supplies its data and handles cart and order workflows.
 - **MyShop.BLL:** Application services, DTOs, mapping, and business workflows for products, categories, carts, favorites, orders, reviews, identity, email, and payments.
 - **MyShop.DAL:** EF Core entities, database context, repositories, specifications, and unit-of-work implementation.
 
@@ -219,6 +219,7 @@ The solution separates the web interface, application workflows, and database ac
 * .NET 10 SDK
 * SQL Server / SQL Server Express
 * Visual Studio 2022
+* Node.js 22.12+ (only needed to rebuild the React storefront bundle)
 
 ---
 
@@ -308,6 +309,16 @@ Paymob:CallbackBaseUrl
 ---
 
 ## Run the Project
+
+The checked-in React bundle lets you run the app without Node.js. To rebuild it after changing the React source:
+
+```bash
+cd MyShop.PL/ClientApp
+npm ci
+npm run build
+```
+
+Then return to the repository root and run:
 
 ```bash
 dotnet run

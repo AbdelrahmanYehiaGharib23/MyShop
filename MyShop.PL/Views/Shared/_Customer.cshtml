@@ -376,6 +376,11 @@
 
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/theme.js" asp-append-version="true"></script>
+    @if (string.Equals(currentController, "Store", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(currentAction, "Index", StringComparison.OrdinalIgnoreCase))
+    {
+        <script src="~/js/react-store/catalog.js" asp-append-version="true"></script>
+    }
     <script src="~/js/language.js" asp-append-version="true"></script>
     @if (loadStripeJs)
     {

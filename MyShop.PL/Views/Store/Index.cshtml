@@ -1,4 +1,7 @@
 ﻿@using MyShop.BLL.Models.Dto.ProductDto
+@using Microsoft.AspNetCore.Antiforgery
+@using System.Text.Json
+@inject IAntiforgery Antiforgery
 @model MyShop.PL.ViewModels.ShopViewModel
 
 @{
@@ -23,6 +26,24 @@
     var currentSortLabel = sortOptions.TryGetValue(sort, out var sortLabel) ? sortLabel : sortOptions[""];
     var categories = (Model?.Categories ?? Enumerable.Empty<MyShop.BLL.Models.Dto.CategoryDto.CategoryDto>()).ToList();
     var heroProducts = products.Take(2).ToList();
+    var antiForgeryToken = Antiforgery.GetAndStoreTokens(Context).RequestToken ?? string.Empty;
+    var reactProducts = products.Select(product => new
+    {
+        id = product.Id,
+        name = product.Name,
+        price = product.Price.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        formattedPrice = CurrencyFormatter.ToEgp(product.Price),
+        categoryName = product.CategoryName ?? string.Empty,
+        imageUrl = string.IsNullOrWhiteSpace(product.ImageUrl)
+            ? string.Empty
+            : Url.Content($"~/{product.ImageUrl.TrimStart('/')}") ?? string.Empty,
+        detailsUrl = Url.Action("Details", "Store", new { id = product.Id }) ?? $"/Store/Details/{product.Id}",
+        addToCartUrl = Url.Action("AddToCart", "Cart") ?? "/Cart/AddToCart",
+        averageRating = product.AverageRating,
+        averageRatingText = product.AverageRating.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
+        reviewCount = product.ReviewCount,
+        antiForgeryToken
+    }).ToList();
 
     Layout = "~/Views/Shared/_Customer.cshtml";
     ViewData["Title"] = "Products";
@@ -224,7 +245,7 @@
 
             @if (products.Any())
             {
-                <div class="store-product-grid">
+                <div class="store-product-grid" data-react-product-grid data-products="@JsonSerializer.Serialize(reactProducts)">
                     @foreach (var product in products)
                     {
                         var imageUrl = string.IsNullOrWhiteSpace(product.ImageUrl)
