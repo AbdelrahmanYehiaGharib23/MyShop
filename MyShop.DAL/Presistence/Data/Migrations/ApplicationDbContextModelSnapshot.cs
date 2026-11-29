@@ -532,6 +532,52 @@ namespace MyShop.DAL.Presistence.Data.Migrations
                     b.ToTable("OrderItems");
                 });
 
+            modelBuilder.Entity("MyShop.DAL.Entities.PaymobPaymentAttempt", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("AmountCents")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MerchantOrderId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<string>("PaymobIntentionId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<long>("PaymobOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MerchantOrderId")
+                        .IsUnique();
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("PaymobIntentionId")
+                        .IsUnique();
+
+                    b.HasIndex("PaymobOrderId")
+                        .IsUnique();
+
+                    b.ToTable("PaymobPaymentAttempts");
+                });
+
             modelBuilder.Entity("MyShop.DAL.Entities.Product", b =>
                 {
                     b.Property<int>("Id")
@@ -747,6 +793,17 @@ namespace MyShop.DAL.Presistence.Data.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("MyShop.DAL.Entities.PaymobPaymentAttempt", b =>
+                {
+                    b.HasOne("MyShop.DAL.Entities.Order", "Order")
+                        .WithMany("PaymobPaymentAttempts")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Order");
+                });
+
             modelBuilder.Entity("MyShop.DAL.Entities.Product", b =>
                 {
                     b.HasOne("MyShop.DAL.Entities.Category", "Category")
@@ -777,6 +834,7 @@ namespace MyShop.DAL.Presistence.Data.Migrations
             modelBuilder.Entity("MyShop.DAL.Entities.Order", b =>
                 {
                     b.Navigation("OrderItems");
+                    b.Navigation("PaymobPaymentAttempts");
                 });
 #pragma warning restore 612, 618
         }

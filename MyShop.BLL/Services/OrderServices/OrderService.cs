@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Microsoft.EntityFrameworkCore;
 using MyShop.BLL.Models.Dto.OrderDto;
+using MyShop.BLL.Models.Dto.PaymentDto;
 using MyShop.BLL.Services.CartServices;
 using MyShop.BLL.Services.CurrentUserServices;
 using MyShop.BLL.Services.IdentityServices;
@@ -166,10 +167,46 @@ namespace MyShop.BLL.Services.OrderServices
 
             return order;
         }
-        public async Task<Order?> GetOrderForPaymobCallbackAsync(int orderId)
+        public Task<PaymobPaymentAttempt?> GetPaymobPaymentAttemptAsync(long paymobOrderId)
         {
-            return await _unitOfWork.OrderRepository
-                .GetEntityWithSpecAsync(new OrderByIdSpecification(orderId));
+            return _unitOfWork.PaymobPaymentAttemptRepository
+                .GetByPaymobOrderIdAsync(paymobOrderId);
+        }
+
+        public async Task RecordPaymobPaymentAttemptAsync(int orderId, PaymobPaymentResultDto payment)
+        {
+            if (string.IsNullOrWhiteSpace(payment.IntentionId)
+                || payment.IntentionId.Length > 128
+                || payment.PaymobOrderId <= 0
+                || string.IsNullOrWhiteSpace(payment.MerchantOrderId)
+                || payment.MerchantOrderId.Length > 128
+                || payment.AmountCents <= 0)
+                throw new InvalidOperationException("Paymob returned incomplete payment identifiers.");
+
+            var order = await _unitOfWork.OrderRepository.GetByIdAsync(orderId);
+            if (order is null || order.Status != OrderStatus.Pending)
+                throw new InvalidOperationException("The order is no longer awaiting payment.");
+
+            var expectedAmountCents = (long)Math.Round(
+                order.TotalPrice * 100,
+                MidpointRounding.AwayFromZero);
+            if (payment.AmountCents != expectedAmountCents)
+                throw new InvalidOperationException("Paymob payment amount does not match the order.");
+
+            order.PaymobIntentionId = payment.IntentionId;
+            order.PaymobOrderId = payment.PaymobOrderId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            await _unitOfWork.PaymobPaymentAttemptRepository.AddAsync(new PaymobPaymentAttempt
+            {
+                OrderId = order.Id,
+                PaymobIntentionId = payment.IntentionId,
+                PaymobOrderId = payment.PaymobOrderId,
+                MerchantOrderId = payment.MerchantOrderId,
+                AmountCents = payment.AmountCents,
+                CreatedAt = DateTime.UtcNow
+            });
+
+            await _unitOfWork.CompleteAsync();
         }
 
         public async Task<Order?>

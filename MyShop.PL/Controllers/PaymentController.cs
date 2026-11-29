@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using Microsoft.EntityFrameworkCore;
 using MyShop.BLL.Models.Common;
 using MyShop.BLL.Models.Dto.PaymentDto;
 using MyShop.BLL.Services.CartServices;
@@ -74,6 +75,7 @@ namespace MyShop.PL.Controllers
                     order.Id,
                     ConvertEgpToUsd(order.TotalPrice),
                     "usd");
+
                 return Ok(result);
             }
             catch (StripeException ex)
@@ -460,12 +462,15 @@ namespace MyShop.PL.Controllers
                             new Uri(callbackBaseUri, "/Payment/PaymobWebhook").AbsoluteUri,
                             new Uri(callbackBaseUri, $"/Payment/PaymobReturn?orderId={order.Id}").AbsoluteUri);
 
-                return Ok(result);
+                await _orderService.RecordPaymobPaymentAttemptAsync(order.Id, result);
+
+                return Ok(new { clientSecret = result.ClientSecret });
             }
             catch (Exception ex) when (
                 ex is HttpRequestException
                 or InvalidOperationException
-                or ArgumentException)
+                or ArgumentException
+                or DbUpdateException)
             {
                 _logger.LogError(ex, "Could not create Paymob intention for order {OrderId}.", order.Id);
                 return StatusCode(StatusCodes.Status502BadGateway, new
@@ -525,32 +530,56 @@ namespace MyShop.PL.Controllers
                 return Ok();
             }
 
-            var merchantOrderReference =
-                transaction.Order?.MerchantOrderId;
-            var localOrderId = merchantOrderReference?.Split('-', 2)[0];
-
-            if (!int.TryParse(localOrderId, out var orderId))
+            var paymobOrderId = transaction.Order?.Id ?? 0;
+            var merchantOrderReference = transaction.Order?.MerchantOrderId;
+            if (paymobOrderId <= 0 || string.IsNullOrWhiteSpace(merchantOrderReference))
             {
-                _logger.LogWarning("Paymob callback transaction {TransactionId} has no valid merchant order reference.", transaction.Id);
-                return Ok();
+                _logger.LogWarning("Paymob callback transaction {TransactionId} has no valid Paymob order identifiers.", transaction.Id);
+                return BadRequest();
             }
 
-            var order =
+            var paymentAttempt =
                 await _orderService
-                    .GetOrderForPaymobCallbackAsync(orderId);
+                    .GetPaymobPaymentAttemptAsync(paymobOrderId);
 
-            if (order is null)
-                return Ok();
+            if (paymentAttempt is null
+                || string.IsNullOrWhiteSpace(paymentAttempt.PaymobIntentionId)
+                || paymentAttempt.Order is null)
+            {
+                _logger.LogWarning(
+                    "Paymob callback transaction {TransactionId} references unknown provider order {PaymobOrderId}.",
+                    transaction.Id,
+                    paymobOrderId);
+                return BadRequest();
+            }
+
+            if (!string.Equals(
+                merchantOrderReference,
+                paymentAttempt.MerchantOrderId,
+                StringComparison.Ordinal))
+            {
+                _logger.LogWarning(
+                    "Paymob callback transaction {TransactionId} merchant reference did not match provider order {PaymobOrderId}.",
+                    transaction.Id,
+                    paymobOrderId);
+                return BadRequest();
+            }
+
+            var order = paymentAttempt.Order;
 
             if (order.Status == OrderStatus.Paid)
                 return Ok();
+
+            if (order.Status != OrderStatus.Pending)
+                return BadRequest();
 
             var expectedAmount =
                 (long)Math.Round(
                     order.TotalPrice * 100,
                     MidpointRounding.AwayFromZero);
 
-            if (transaction.AmountCents != expectedAmount)
+            if (transaction.AmountCents != expectedAmount
+                || transaction.AmountCents != paymentAttempt.AmountCents)
                 return BadRequest();
 
             if (_paymobSettings.IntegrationId > 0

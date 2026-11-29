@@ -12,6 +12,7 @@ namespace MyShop.DAL.Contracts.UnitOfWork
         public ICategoryRepository CategoryRepository { get; }
         IPasswordResetRepository PasswordResetRepository { get; }
         IOrderRepository OrderRepository { get; }
+        IPaymobPaymentAttemptRepository PaymobPaymentAttemptRepository { get; }
         IReviewRepository ReviewRepository { get; }
         IGenericRepository<MyShop.DAL.Entities.FavoriteProduct> FavoriteRepository { get; }
 

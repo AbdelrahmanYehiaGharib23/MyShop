@@ -1,4 +1,5 @@
 using MyShop.BLL.Models.Dto.OrderDto;
+using MyShop.BLL.Models.Dto.PaymentDto;
 using MyShop.DAL.Entities;
 using MyShop.DAL.Entities.Enum;
 
@@ -12,8 +13,9 @@ namespace MyShop.BLL.Services.OrderServices
 
         Task<Order?> GetOrderForCustomerAsync(int orderId);
 
-        // Use only for authenticated and HMAC-validated provider callbacks.
-        Task<Order?> GetOrderForPaymobCallbackAsync(int orderId);
+        Task<PaymobPaymentAttempt?> GetPaymobPaymentAttemptAsync(long paymobOrderId);
+
+        Task RecordPaymobPaymentAttemptAsync(int orderId, PaymobPaymentResultDto payment);
 
         Task<Order?> GetOrderByPaymentIntentIdAsync(string paymentIntentId);
 

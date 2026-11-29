@@ -53,6 +53,7 @@ namespace MyShop.BLL.Services.PaymentServices
 
             var amountInCents =
                 ToMinorUnits(amount);
+            var merchantOrderId = $"{orderId}-{Guid.NewGuid():N}";
 
             var payload = new
             {
@@ -95,7 +96,7 @@ namespace MyShop.BLL.Services.PaymentServices
                 // Paymob requires a unique merchant reference for every intention.
                 // Include the local order ID so callbacks can still be correlated,
                 // and a fresh suffix so a retry can create a new intention.
-                special_reference = $"{orderId}-{Guid.NewGuid():N}",
+                special_reference = merchantOrderId,
 
                 expiration = 3600,
 
@@ -139,7 +140,8 @@ namespace MyShop.BLL.Services.PaymentServices
 
             if (result is null ||
                 string.IsNullOrWhiteSpace(result.Id) ||
-                string.IsNullOrWhiteSpace(result.ClientSecret))
+                string.IsNullOrWhiteSpace(result.ClientSecret) ||
+                result.IntentionOrderId <= 0)
             {
                 throw new InvalidOperationException(
                     "Invalid Paymob response.");
@@ -153,6 +155,9 @@ namespace MyShop.BLL.Services.PaymentServices
             return new PaymobPaymentResultDto
             {
                 IntentionId = result.Id,
+                PaymobOrderId = result.IntentionOrderId,
+                MerchantOrderId = merchantOrderId,
+                AmountCents = amountInCents,
                 ClientSecret = result.ClientSecret,
                 CheckoutUrl = checkoutUrl
             };
@@ -184,6 +189,9 @@ namespace MyShop.BLL.Services.PaymentServices
         {
             [JsonPropertyName("id")]
             public string Id { get; set; } = string.Empty;
+
+            [JsonPropertyName("intention_order_id")]
+            public long IntentionOrderId { get; set; }
 
             [JsonPropertyName("client_secret")]
             public string ClientSecret { get; set; } =

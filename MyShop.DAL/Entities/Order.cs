@@ -37,6 +37,9 @@ namespace MyShop.DAL.Entities
 
         public string? PaymobOrderId { get; set; }
 
+        public virtual ICollection<PaymobPaymentAttempt> PaymobPaymentAttempts { get; set; }
+            = new List<PaymobPaymentAttempt>();
+
         // Reused when the browser retries the initial checkout POST.
         public string? CheckoutRequestId { get; set; }
     }

@@ -107,6 +107,7 @@ namespace MyShop.DAL.Presistence.Data.DbInitializer
         public virtual DbSet<Category> Categories { get; set; }
         public virtual DbSet<Product> Products { get; set; }
         public DbSet<PasswordResetTokens> PasswordResetTokens { get; set; }
+        public DbSet<PaymobPaymentAttempt> PaymobPaymentAttempts { get; set; }
         public virtual DbSet<Order> Orders { get; set; }
 
         public virtual DbSet<OrderItem> OrderItems { get; set; }
