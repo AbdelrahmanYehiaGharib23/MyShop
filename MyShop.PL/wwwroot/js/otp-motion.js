@@ -10,6 +10,7 @@
     var digitCount = 6;
     var focused = false;
     var submitting = false;
+    var serverError = root.dataset.serverError === 'True' || root.dataset.serverError === 'true';
     var value = '';
     var elapsed = 0;
     var lastFrame = performance.now();
@@ -55,6 +56,7 @@
     var morph = spring(260, 24);
     var progress = spring(220, 28);
     var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    var cellRadius = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--radius-sm')) || 8;
 
     root.classList.add('otp-motion--ready');
 
@@ -83,7 +85,7 @@
         if (input.value !== cleanValue) input.value = cleanValue;
 
         window.clearTimeout(fullCodeTimer);
-        if (cleanValue.length === digitCount && !submitting) {
+        if (cleanValue.length === digitCount && !submitting && !serverError) {
             fullCodeTimer = window.setTimeout(function () {
                 morph.t = 1;
             }, 250);
@@ -94,6 +96,7 @@
     }
 
     function onInput() {
+        if (serverError) serverError = false;
         setValue(input.value);
     }
 
@@ -103,8 +106,9 @@
         elapsed += dt;
 
         var states = [];
+        var complete = value.length === digitCount;
         cells.forEach(function (cell, index) {
-            cell.active.t = !submitting && focused && index === Math.min(value.length, digitCount - 1) ? 1 : 0;
+            cell.active.t = !submitting && !complete && focused && index === Math.min(value.length, digitCount - 1) ? 1 : 0;
             states.push(cell.y, cell.opacity, cell.active);
         });
         states.push(morph, progress);
@@ -143,13 +147,17 @@
 
             cell.element.style.left = (start + index * (cellWidth + gap)).toFixed(2) + 'px';
             cell.element.style.width = Math.max(0, joinedWidth).toFixed(2) + 'px';
-            cell.element.style.setProperty(
-                '--otp-underline-color',
-                submittingProgress > .01 || active > .01
-                    ? 'color-mix(in srgb, var(--primary) ' + (Math.max(active, submittingProgress) * 100).toFixed(1) + '%, var(--border))'
-                    : 'var(--border)'
-            );
-            cell.element.style.setProperty('--otp-underline-scale', (0.88 + active * 0.24).toFixed(3));
+            var radius = cellRadius * (1 - clamp(join, 0, 1));
+            cell.element.style.borderRadius = index === 0
+                ? cellRadius + 'px ' + radius + 'px ' + radius + 'px ' + cellRadius + 'px'
+                : index === digitCount - 1
+                    ? radius + 'px ' + cellRadius + 'px ' + cellRadius + 'px ' + radius + 'px'
+                    : radius + 'px';
+            cell.element.style.background = submittingProgress > .01
+                ? 'color-mix(in srgb, var(--primary) ' + (submittingProgress * 100).toFixed(1) + '%, var(--surface-2))'
+                : active > .01
+                    ? 'color-mix(in srgb, var(--primary) ' + (active * 14).toFixed(1) + '%, var(--surface-2))'
+                    : '';
             cell.digit.style.opacity = digitOpacity.toFixed(3);
             cell.digit.style.transform = 'translateY(' + cell.y.x.toFixed(2) + 'px)';
             cell.digit.style.color = active > .01

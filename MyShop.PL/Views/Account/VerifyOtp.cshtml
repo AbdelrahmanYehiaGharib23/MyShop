@@ -30,7 +30,7 @@
 
         <label asp-for="Otp" class="visually-hidden">Verification code</label>
         <div class="input-group otp-input-group">
-            <div class="otp-motion" data-otp-motion>
+            <div class="otp-motion" data-otp-motion data-server-error="@(!ViewData.ModelState.IsValid)">
                 <div class="otp-boxes" aria-hidden="true"></div>
                 <div class="otp-status" data-otp-status aria-live="polite" aria-atomic="true">
                     <span class="otp-status-spinner" aria-hidden="true"></span>
