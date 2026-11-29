@@ -34,14 +34,62 @@ namespace MyShop.DAL.Presistence.Repositories.Identity
             }
         }
 
-        // Check OTP
-        public async Task<PasswordResetTokens?> GetValidOtpTokenAsync(string userId, string otpHash)
+        public Task<PasswordResetTokens?> GetLatestActiveOtpAsync(string userId, int maxAttempts)
         {
-            return await _context.PasswordResetTokens
-                .FirstOrDefaultAsync(x => x.UserId == userId
-                                          && x.TokenHash == otpHash
-                                          && !x.IsUsed
-                                          && x.ExpiresAt > DateTime.UtcNow);
+            return _context.PasswordResetTokens
+                .Where(x => x.UserId == userId
+                            && x.TokenType == "PasswordResetOtp"
+                            && !x.IsUsed
+                            && x.ExpiresAt > DateTime.UtcNow
+                            && x.FailedAttempts < maxAttempts)
+                .OrderByDescending(x => x.CreatedAt)
+                .FirstOrDefaultAsync();
+        }
+
+        public Task<PasswordResetTokens?> GetMostRecentOtpAsync(string userId)
+        {
+            return _context.PasswordResetTokens
+                .Where(x => x.UserId == userId && x.TokenType == "PasswordResetOtp")
+                .OrderByDescending(x => x.CreatedAt)
+                .FirstOrDefaultAsync();
+        }
+
+        public Task<int> CountOtpRequestsSinceAsync(string userId, DateTime since)
+        {
+            return _context.PasswordResetTokens
+                .CountAsync(x => x.UserId == userId
+                                 && x.TokenType == "PasswordResetOtp"
+                                 && x.CreatedAt >= since);
+        }
+
+        public async Task<bool> IncrementOtpFailedAttemptsAsync(int tokenId, int maxAttempts)
+        {
+            var affectedRows = await _context.PasswordResetTokens
+                .Where(x => x.Id == tokenId
+                            && x.TokenType == "PasswordResetOtp"
+                            && !x.IsUsed
+                            && x.ExpiresAt > DateTime.UtcNow
+                            && x.FailedAttempts < maxAttempts)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(x => x.FailedAttempts, x => x.FailedAttempts + 1)
+                    .SetProperty(x => x.IsUsed, x => x.FailedAttempts + 1 >= maxAttempts));
+
+            return affectedRows == 1;
+        }
+
+        public async Task<bool> ConsumeOtpAsync(int tokenId, string otpHash, int maxAttempts, DateTime now)
+        {
+            var affectedRows = await _context.PasswordResetTokens
+                .Where(x => x.Id == tokenId
+                            && x.TokenType == "PasswordResetOtp"
+                            && x.TokenHash == otpHash
+                            && !x.IsUsed
+                            && x.ExpiresAt > now
+                            && x.FailedAttempts < maxAttempts)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(x => x.IsUsed, true));
+
+            return affectedRows == 1;
         }
 
         // Reset Token
@@ -49,6 +97,7 @@ namespace MyShop.DAL.Presistence.Repositories.Identity
         {
             return await _context.PasswordResetTokens
                 .FirstOrDefaultAsync(x => x.TokenHash == tokenHash
+                                          && x.TokenType == "PasswordReset"
                                           && !x.IsUsed
                                           && x.ExpiresAt > DateTime.UtcNow);
         }

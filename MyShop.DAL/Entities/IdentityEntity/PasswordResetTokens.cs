@@ -19,6 +19,12 @@ namespace MyShop.DAL.Entities.IdentityEntity
         public string TokenHash { get; set; } = null!;
 
         [Required]
+        [MaxLength(32)]
+        public string TokenType { get; set; } = "PasswordReset";
+
+        public int FailedAttempts { get; set; }
+
+        [Required]
         public DateTime ExpiresAt { get; set; }
 
         public bool IsUsed { get; set; } = false;

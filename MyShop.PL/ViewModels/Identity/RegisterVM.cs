@@ -16,6 +16,9 @@ namespace MyShop.PL.ViewModels.Identity
         [MaxLength(50)]
         public string UserName { get; set; } = string.Empty;
 
+        [Required]
+        [EmailAddress]
+        [MaxLength(256)]
         [DataType(DataType.EmailAddress)]
         public string Email { get; set; } = string.Empty;
 

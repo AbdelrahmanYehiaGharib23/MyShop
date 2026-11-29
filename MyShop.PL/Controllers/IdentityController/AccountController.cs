@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.RateLimiting;
 using MyShop.BLL.Models.Dto.IdentityDto;
 using MyShop.BLL.Services.IdentityServices;
 using MyShop.DAL.Entities.IdentityEntity;
@@ -92,6 +92,7 @@ namespace MyShop.PL.Controllers.IdentityController
         [HttpPost]
         [AllowAnonymous]
         [ValidateAntiForgeryToken]
+        [EnableRateLimiting("registration")]
         public async Task<IActionResult> Register(RegisterVM model, string? returnUrl = null)
         {
             ViewData["ReturnUrl"] = returnUrl;
@@ -99,63 +100,136 @@ namespace MyShop.PL.Controllers.IdentityController
             if (!ModelState.IsValid)
                 return View(model);
 
-            var hasUsers = await _userManager.Users.AnyAsync();
             var user = new ApplicationUser
             {
                 FirstName = model.FirstName.Trim(),
                 LastName = model.LastName.Trim(),
                 UserName = model.UserName.Trim(),
-                Email = model.Email.Trim(),
-                EmailConfirmed = true
+                Email = model.Email.Trim()
             };
 
             var result = await _userManager.CreateAsync(user, model.Password);
 
             if (result.Succeeded)
             {
-                var roleName = hasUsers ? "Customer" : "Admin";
+                if (!await EnsureRoleAsync("Customer") || !await EnsureRoleAsync("Admin"))
+                {
+                    await _userManager.DeleteAsync(user);
+                    ModelState.AddModelError(string.Empty, "Unable to complete registration right now. Please try again later.");
+                    return View(model);
+                }
 
-                await EnsureRoleAsync(roleName);
-                await _userManager.AddToRoleAsync(user, roleName);
+                var roleResult = await _userManager.AddToRoleAsync(user, "Customer");
+                if (!roleResult.Succeeded)
+                {
+                    _logger.LogError("Failed to assign Customer role to newly registered user {UserId}: {Errors}",
+                        user.Id, string.Join(", ", roleResult.Errors.Select(error => error.Code)));
+                    await _userManager.DeleteAsync(user);
+                    ModelState.AddModelError(string.Empty, "Unable to complete registration right now. Please try again later.");
+                    return View(model);
+                }
 
                 try
                 {
-                    await _emailSender.SendEmailAsync(
-                        user.Email!,
-                        "Welcome to MyShop",
-                        $"""
-        <h2>Welcome to MyShop, {user.FirstName}!</h2>
-
-        <p>Your account has been created successfully.</p>
-
-        <p>Thank you for joining MyShop.</p>
-
-        <p>We hope you enjoy your shopping experience.</p>
-        """
-                    );
+                    await SendEmailConfirmationAsync(user);
+                    TempData["RegistrationPendingMessage"] = "A confirmation link has been sent to your email address.";
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(
-                        ex,
-                        "Failed to send welcome email; registration will continue.");
+                    _logger.LogWarning(ex, "Failed to send email confirmation to newly registered user {UserId}.", user.Id);
+                    TempData["RegistrationPendingMessage"] = "Your account was created, but the confirmation email could not be sent. Please try again from the resend page.";
                 }
 
-                await _signInManager.SignInAsync(
-                    user,
-                    isPersistent: false);
-
-                return RedirectToLocal(
-                    returnUrl,
-                    string.Equals(
-                        roleName,
-                        "Admin",
-                        StringComparison.OrdinalIgnoreCase));
+                return RedirectToAction(nameof(RegistrationPending));
             }
 
             foreach (var error in result.Errors)
                 ModelState.AddModelError(string.Empty, error.Description);
 
+            return View(model);
+        }
+
+        [HttpGet]
+        [AllowAnonymous]
+        public IActionResult RegistrationPending() => View();
+
+        [HttpGet]
+        [AllowAnonymous]
+        public async Task<IActionResult> ConfirmEmail(string? userId, string? token)
+        {
+            if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(token))
+                return BadRequest("Invalid email confirmation link.");
+
+            var user = await _userManager.FindByIdAsync(userId);
+            if (user is null)
+                return BadRequest("Invalid email confirmation link.");
+
+            if (user.EmailConfirmed)
+            {
+                TempData["success"] = "Your email is already confirmed. You can sign in.";
+                return RedirectToAction(nameof(Login));
+            }
+
+            return View(new ConfirmEmailVM { UserId = userId, Token = token });
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ConfirmEmail(ConfirmEmailVM model)
+        {
+            if (!ModelState.IsValid)
+                return View(model);
+
+            var user = await _userManager.FindByIdAsync(model.UserId);
+            if (user is null)
+                return BadRequest("Invalid email confirmation link.");
+
+            var result = user.EmailConfirmed
+                ? IdentityResult.Success
+                : await _userManager.ConfirmEmailAsync(user, model.Token);
+
+            if (!result.Succeeded)
+            {
+                ModelState.AddModelError(string.Empty, "This confirmation link is invalid or expired. Request a new link and try again.");
+                return View(model);
+            }
+
+            await TryBootstrapAdminAsync(user);
+            TempData["success"] = "Your email is confirmed. You can now sign in.";
+            return RedirectToAction(nameof(Login));
+        }
+
+        [HttpGet]
+        [AllowAnonymous]
+        public IActionResult ResendConfirmation(string? email = null)
+            => View(new ResendConfirmationVM { Email = email ?? string.Empty });
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        [EnableRateLimiting("confirmation-resend")]
+        public async Task<IActionResult> ResendConfirmation(ResendConfirmationVM model)
+        {
+            if (!ModelState.IsValid)
+                return View(model);
+
+            var user = await _userManager.FindByEmailAsync(model.Email.Trim());
+            if (user is not null && !user.EmailConfirmed)
+            {
+                try
+                {
+                    await SendEmailConfirmationAsync(user);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to resend email confirmation to user {UserId}.", user.Id);
+                }
+            }
+
+            ViewBag.Message = "If an unconfirmed account exists for that email, a confirmation link has been sent.";
+            ModelState.Clear();
+            model.Email = string.Empty;
             return View(model);
         }
 
@@ -229,10 +303,62 @@ namespace MyShop.PL.Controllers.IdentityController
             return View();
         }
 
-        private async Task EnsureRoleAsync(string roleName)
+        private async Task<bool> EnsureRoleAsync(string roleName)
         {
-            if (!await _roleManager.RoleExistsAsync(roleName))
-                await _roleManager.CreateAsync(new IdentityRole(roleName));
+            if (await _roleManager.RoleExistsAsync(roleName))
+                return true;
+
+            var result = await _roleManager.CreateAsync(new IdentityRole(roleName));
+            return result.Succeeded || await _roleManager.RoleExistsAsync(roleName);
+        }
+
+        private async Task SendEmailConfirmationAsync(ApplicationUser user)
+        {
+            var token = await _userManager.GenerateEmailConfirmationTokenAsync(user);
+            var publicBaseUrl = _configuration["App:PublicBaseUrl"];
+            var publicUri = Uri.TryCreate(publicBaseUrl, UriKind.Absolute, out var configuredUri)
+                ? configuredUri
+                : null;
+            var confirmationUrl = Url.Action(
+                nameof(ConfirmEmail),
+                "Account",
+                new { userId = user.Id, token },
+                publicUri?.Scheme ?? Request.Scheme,
+                publicUri?.Authority);
+
+            if (string.IsNullOrWhiteSpace(confirmationUrl))
+                throw new InvalidOperationException("Could not create the email confirmation link.");
+
+            var safeName = System.Net.WebUtility.HtmlEncode(user.FirstName);
+            var safeUrl = System.Net.WebUtility.HtmlEncode(confirmationUrl);
+            await _emailSender.SendEmailAsync(
+                user.Email!,
+                "Confirm your MyShop email",
+                $"<h2>Hello {safeName},</h2><p>Confirm your email address to activate your MyShop account.</p><p><a href=\"{safeUrl}\">Confirm email</a></p>");
+        }
+
+        private async Task TryBootstrapAdminAsync(ApplicationUser user)
+        {
+            var bootstrapEmail = _configuration["AdminBootstrap:Email"]?.Trim();
+            if (string.IsNullOrWhiteSpace(bootstrapEmail)
+                || !string.Equals(user.Email, bootstrapEmail, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (!await EnsureRoleAsync("Admin"))
+            {
+                _logger.LogError("Could not ensure the Admin role while bootstrapping user {UserId}.", user.Id);
+                return;
+            }
+
+            if ((await _userManager.GetUsersInRoleAsync("Admin")).Count > 0)
+                return;
+
+            var result = await _userManager.AddToRoleAsync(user, "Admin");
+            if (!result.Succeeded && !await _userManager.IsInRoleAsync(user, "Admin"))
+            {
+                _logger.LogError("Could not bootstrap Admin role for user {UserId}: {Errors}",
+                    user.Id, string.Join(", ", result.Errors.Select(error => error.Code)));
+            }
         }
 
         private IActionResult RedirectToLocal(string? returnUrl, bool isAdmin)
@@ -268,10 +394,14 @@ namespace MyShop.PL.Controllers.IdentityController
         }
 
         [HttpGet]
+        [AllowAnonymous]
         public IActionResult ForgotPassword() => View();
 
         // Step 2: Send OTP to email
         [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        [EnableRateLimiting("otp-send")]
         public async Task<IActionResult> ForgotPassword(ForgotPasswordDto dto)
         {
             if (!ModelState.IsValid)
@@ -290,6 +420,11 @@ namespace MyShop.PL.Controllers.IdentityController
                 ViewBag.Message = "OTP sent to your email.";
                 return View("VerifyOtp", new VerifyOtpDto { Email = dto.Email });
             }
+            catch (OtpRateLimitException ex)
+            {
+                _logger.LogInformation(ex, "Password reset OTP resend cooldown was applied.");
+                return View("VerifyOtp", new VerifyOtpDto { Email = dto.Email });
+            }
             catch (InvalidOperationException ex)
             {
                 _logger.LogWarning(ex, "ForgotPassword failed because email settings are not configured.");
@@ -306,9 +441,13 @@ namespace MyShop.PL.Controllers.IdentityController
 
         // Step 3: Verify OTP
         [HttpGet]
+        [AllowAnonymous]
         public IActionResult VerifyOtp() => View();
 
         [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        [EnableRateLimiting("otp-verify")]
         public async Task<IActionResult> VerifyOtp(VerifyOtpDto dto)
         {
             if (!ModelState.IsValid)
@@ -321,7 +460,7 @@ namespace MyShop.PL.Controllers.IdentityController
                 return RedirectToAction("ResetPassword", new { token });
 
             }
-            catch (Exception ex)
+            catch (InvalidOperationException ex)
             {
                 ModelState.AddModelError(string.Empty, ex.Message);
                 return View(dto);
@@ -344,6 +483,8 @@ namespace MyShop.PL.Controllers.IdentityController
 
 
         [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> ResetPassword(ResetPasswordDto dto)
         {
             if (!ModelState.IsValid)

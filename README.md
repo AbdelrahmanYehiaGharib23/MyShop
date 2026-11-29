@@ -221,6 +221,14 @@ The solution separates the web interface, application workflows, and database ac
 * Visual Studio 2022
 * Node.js 22.12+ (only needed to rebuild the React storefront bundle)
 
+## Identity security and first administrator
+
+- Public registration creates a **Customer** account only. Email confirmation is required before sign-in.
+- To provision the first administrator, set the deployment environment variable `AdminBootstrap__Email` to a trusted mailbox before that account confirms its email. Only that verified address can receive the Admin role, and only while no Admin exists. Remove the variable after the first administrator is created.
+- Set `App__PublicBaseUrl` to the site's public HTTPS origin in every non-Development environment. Confirmation links use this configured origin.
+- Configure SMTP before deploying. The security migration requires all existing accounts to confirm their email again before sign-in; users can request a new link from the login page. Existing Admin role assignments are preserved during upgrade; review the current Admin memberships before deploying this change.
+- Password-reset OTP codes expire after 10 minutes, allow five guesses, and are limited to three sends per hour per account with a one-minute resend cooldown. IP-based rate limits also apply to registration, OTP sending and verification, and confirmation resends. The security migration revokes outstanding pre-upgrade OTP and password-reset tokens.
+
 ---
 
 ## Clone Repository

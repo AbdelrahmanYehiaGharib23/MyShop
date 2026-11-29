@@ -1,0 +1,12 @@
+@{
+    Layout = "~/Views/Shared/_AuthLayout.cshtml";
+    ViewData["Title"] = "Confirm your email";
+}
+
+<div class="auth-card">
+    <div class="auth-step-icon"><i class="fas fa-envelope"></i></div>
+    <h2 class="auth-title">Check your email</h2>
+    <p class="auth-subtitle">@(TempData["RegistrationPendingMessage"] ?? "Confirm your email address to activate your account.")</p>
+    <p class="switch-form">Didn't receive a link? <a asp-action="ResendConfirmation">Resend confirmation</a></p>
+    <p class="switch-form"><a asp-action="Login">Back to login</a></p>
+</div>

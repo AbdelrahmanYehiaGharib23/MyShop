@@ -1,8 +1,6 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
-using Castle.Core.Smtp;
 using Microsoft.AspNetCore.Identity;
 using MyShop.DAL.Contracts.UnitOfWork;
 using MyShop.DAL.Entities.IdentityEntity;
@@ -11,6 +9,12 @@ namespace MyShop.BLL.Services.IdentityServices
 {
     public class PasswordResetManager:IPasswordResetManager
     {
+        private const int MaxOtpAttempts = 5;
+        private static readonly TimeSpan OtpLifetime = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan OtpResendCooldown = TimeSpan.FromMinutes(1);
+        private const string OtpTokenType = "PasswordResetOtp";
+        private const string ResetTokenType = "PasswordReset";
+
         private readonly IUnitOfWork _unitOfWork;
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly IEmailSender _emailSender;
@@ -25,8 +29,19 @@ namespace MyShop.BLL.Services.IdentityServices
         // Send OTP
         public async Task SendOtpAsync(string email)
         {
-            var user = await _userManager.FindByEmailAsync(email);
-            if (user == null) return;
+            var user = await _userManager.FindByEmailAsync(email.Trim());
+            if (user == null || !user.EmailConfirmed) return;
+
+            var now = DateTime.UtcNow;
+            var mostRecentOtp = await _unitOfWork.PasswordResetRepository.GetMostRecentOtpAsync(user.Id);
+            if (mostRecentOtp is not null && mostRecentOtp.CreatedAt > now - OtpResendCooldown)
+                throw new OtpRateLimitException("Please wait before requesting another code.");
+
+            var recentRequests = await _unitOfWork.PasswordResetRepository.CountOtpRequestsSinceAsync(
+                user.Id,
+                now.AddHours(-1));
+            if (recentRequests >= 3)
+                throw new OtpRateLimitException("The request limit has been reached. Please try again later.");
 
             var otp = GenerateOtp();
             var otpHash = Hash(otp);
@@ -37,7 +52,9 @@ namespace MyShop.BLL.Services.IdentityServices
             {
                 UserId = user.Id,
                 TokenHash = otpHash,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(10),
+                TokenType = OtpTokenType,
+                FailedAttempts = 0,
+                ExpiresAt = now.Add(OtpLifetime),
                 IsUsed = false
             };
 
@@ -53,17 +70,28 @@ namespace MyShop.BLL.Services.IdentityServices
 
         public async Task<string> VerifyOtpAsync(string email, string otp)
         {
-            var user = await _userManager.FindByEmailAsync(email);
-            if (user == null) throw new Exception("Invalid OTP");
+            var user = await _userManager.FindByEmailAsync(email.Trim());
+            if (user == null || !user.EmailConfirmed)
+                throw new InvalidOperationException("Invalid or expired OTP.");
 
             var otpHash = Hash(otp);
-            var tokenEntity = await _unitOfWork.PasswordResetRepository.GetValidOtpTokenAsync(user.Id, otpHash);
-            if (tokenEntity == null) throw new Exception("Invalid or expired OTP");
+            var tokenEntity = await _unitOfWork.PasswordResetRepository.GetLatestActiveOtpAsync(user.Id, MaxOtpAttempts);
+            if (tokenEntity is null)
+                throw new InvalidOperationException("Invalid or expired OTP.");
 
+            if (!FixedTimeHashEquals(tokenEntity.TokenHash, otpHash))
+            {
+                await _unitOfWork.PasswordResetRepository.IncrementOtpFailedAttemptsAsync(tokenEntity.Id, MaxOtpAttempts);
+                throw new InvalidOperationException("Invalid or expired OTP.");
+            }
 
-            tokenEntity.IsUsed = true;
-            await _unitOfWork.PasswordResetRepository.UpdateTokenAsync(tokenEntity);
-            await _unitOfWork.CompleteAsync();
+            var consumed = await _unitOfWork.PasswordResetRepository.ConsumeOtpAsync(
+                tokenEntity.Id,
+                otpHash,
+                MaxOtpAttempts,
+                DateTime.UtcNow);
+            if (!consumed)
+                throw new InvalidOperationException("Invalid or expired OTP.");
 
 
             var resetToken = await _userManager.GeneratePasswordResetTokenAsync(user);
@@ -73,6 +101,7 @@ namespace MyShop.BLL.Services.IdentityServices
             {
                 UserId = user.Id,
                 TokenHash = resetTokenHash,
+                TokenType = ResetTokenType,
                 ExpiresAt = DateTime.UtcNow.AddMinutes(15),
                 IsUsed = false
             });
@@ -108,5 +137,24 @@ namespace MyShop.BLL.Services.IdentityServices
         {
             return Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input)));
         }
+
+        private static bool FixedTimeHashEquals(string storedHash, string submittedHash)
+        {
+            try
+            {
+                return CryptographicOperations.FixedTimeEquals(
+                    Convert.FromBase64String(storedHash),
+                    Convert.FromBase64String(submittedHash));
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+        }
+    }
+
+    public sealed class OtpRateLimitException : Exception
+    {
+        public OtpRateLimitException(string message) : base(message) { }
     }
 }

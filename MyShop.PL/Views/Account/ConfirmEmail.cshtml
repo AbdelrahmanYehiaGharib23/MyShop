@@ -1,0 +1,17 @@
+@model ConfirmEmailVM
+@{
+    Layout = "~/Views/Shared/_AuthLayout.cshtml";
+    ViewData["Title"] = "Confirm your email";
+}
+
+<div class="auth-card">
+    <div class="auth-step-icon"><i class="fas fa-envelope-open-text"></i></div>
+    <h2 class="auth-title">Confirm your email</h2>
+    <p class="auth-subtitle">Submit this confirmation to activate your MyShop account.</p>
+    <form asp-action="ConfirmEmail" method="post" class="auth-form">
+        <div asp-validation-summary="ModelOnly" class="validation-summary-errors"></div>
+        <input asp-for="UserId" type="hidden" />
+        <input asp-for="Token" type="hidden" />
+        <button type="submit" class="auth-btn">CONFIRM EMAIL</button>
+    </form>
+</div>

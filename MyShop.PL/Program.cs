@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
 using System.IO.Compression;
 using System.Net;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using MyShop.BLL.Mapping;
 using MyShop.BLL.Models.Common;
 using MyShop.BLL.Services.AttachmentServices;
@@ -25,9 +27,65 @@ using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var publicBaseUrl = builder.Configuration["App:PublicBaseUrl"];
+if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing")
+    && (!Uri.TryCreate(publicBaseUrl, UriKind.Absolute, out var publicUri)
+        || publicUri.Scheme != Uri.UriSchemeHttps
+        || publicUri.AbsolutePath != "/"
+        || !string.IsNullOrEmpty(publicUri.UserInfo)
+        || !string.IsNullOrEmpty(publicUri.Query)
+        || !string.IsNullOrEmpty(publicUri.Fragment)))
+{
+    throw new InvalidOperationException("App:PublicBaseUrl must be configured as the public HTTPS origin outside Development and Testing.");
+}
+
 // Add services to the container
 builder.Services.AddControllersWithViews();
 builder.Services.AddRazorPages().AddRazorRuntimeCompilation();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.AddPolicy("registration", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromHours(1),
+            AutoReplenishment = true,
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("otp-send", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 3,
+            Window = TimeSpan.FromMinutes(15),
+            AutoReplenishment = true,
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("otp-verify", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(10),
+            AutoReplenishment = true,
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("confirmation-resend", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 3,
+            Window = TimeSpan.FromMinutes(15),
+            AutoReplenishment = true,
+            QueueLimit = 0
+        }));
+});
 builder.Services.AddResponseCompression(options =>
 {
     options.EnableForHttps = true;
@@ -58,6 +116,8 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
 {
     options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromDays(4);
     options.User.RequireUniqueEmail = true;
+    options.SignIn.RequireConfirmedEmail = true;
+    options.SignIn.RequireConfirmedAccount = true;
 })
 .AddDefaultTokenProviders()
 .AddDefaultUI()
@@ -174,6 +234,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseRouting();
+app.UseRateLimiter();
 
 app.UseSession();
 
